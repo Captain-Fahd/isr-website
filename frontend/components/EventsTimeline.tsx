@@ -7,6 +7,7 @@ import {
   displayOccurrence,
   eventHref,
   fetchEvents,
+  filterEvents,
   formatEventSchedule,
   formatRecurrence,
   isEventOver,
@@ -155,73 +156,58 @@ export default function EventsTimeline({ initialEvents }: EventsTimelineProps) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const requestIdRef = useRef(0)
-  const hasMountedRef = useRef(false)
+  const lastFilterRef = useRef<EventsFilter | null>(null)
+  // The fullest list we have: the build-time snapshot until the API answers, then
+  // the latest live copy. Whenever a request fails, the timeline falls back to it.
+  const allEventsRef = useRef<Event[]>(initialEvents)
 
-  const loadEvents = useCallback(async (selectedFilter: EventsFilter) => {
-    const requestId = ++requestIdRef.current
-    setLoading(true)
-    setError(null)
+  const loadEvents = useCallback(
+    async (selectedFilter: EventsFilter, { showSkeleton }: { showSkeleton: boolean }) => {
+      const requestId = ++requestIdRef.current
+      if (showSkeleton) setLoading(true)
+      setError(null)
 
-    const controller = new AbortController()
-    const timeoutId = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+      const controller = new AbortController()
+      const timeoutId = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
 
-    try {
-      const data = await fetchEvents(
-        selectedFilter,
-        { signal: controller.signal },
-        getClientId(),
-      )
-      if (requestId !== requestIdRef.current) return
-      setEvents(sortEventsForDisplay(data))
-    } catch {
-      if (requestId !== requestIdRef.current) return
-      setEvents([])
-      setError('Unable to load events right now.')
-    } finally {
-      window.clearTimeout(timeoutId)
-      if (requestId === requestIdRef.current) {
-        setLoading(false)
+      try {
+        // Passing the client ID also brings back fresh like counts for every card.
+        const data = await fetchEvents(
+          selectedFilter,
+          { signal: controller.signal },
+          getClientId(),
+        )
+        if (requestId !== requestIdRef.current) return
+        if (selectedFilter === 'all') allEventsRef.current = data
+        setEvents(sortEventsForDisplay(data))
+      } catch {
+        if (requestId !== requestIdRef.current) return
+        // Keep showing what we already have, filtered locally, rather than an empty
+        // list. Only surface an error when there is nothing to fall back on.
+        const fallback = filterEvents(allEventsRef.current, selectedFilter)
+        setEvents(sortEventsForDisplay(fallback))
+        if (fallback.length === 0) setError('Unable to load events right now.')
+      } finally {
+        window.clearTimeout(timeoutId)
+        if (requestId === requestIdRef.current) {
+          setLoading(false)
+        }
       }
-    }
-  }, [])
+    },
+    [],
+  )
 
   useEffect(() => {
-    // First paint uses server-rendered events so crawlers see real titles/dates.
-    if (!hasMountedRef.current) {
-      hasMountedRef.current = true
-      return
-    }
-    void loadEvents(filter)
+    // The page is a static export, so `initialEvents` is frozen at build time. It
+    // gives the first paint (and crawlers) real titles and dates; the live list then
+    // replaces it quietly, so events added since the last deploy appear without a
+    // rebuild. A filter change shows the skeleton, as does a page built with no events.
+    const filterChanged = lastFilterRef.current !== null && lastFilterRef.current !== filter
+    lastFilterRef.current = filter
+    void loadEvents(filter, {
+      showSkeleton: filterChanged || allEventsRef.current.length === 0,
+    })
   }, [filter, loadEvents])
-
-  useEffect(() => {
-    // Counts baked in at build time are stale, so refresh them once on mount —
-    // one request for every card. Only the like fields are merged in, leaving the
-    // server-rendered content on screen untouched.
-    const clientId = getClientId()
-    if (!clientId) return
-
-    let active = true
-    fetchEvents('all', undefined, clientId)
-      .then((fresh) => {
-        if (!active) return
-        const likes = new Map(
-          fresh.map((e) => [e.id, { likeCount: e.likeCount ?? 0, likedByMe: e.likedByMe ?? false }]),
-        )
-        setEvents((current) =>
-          current.map((event) => {
-            const like = likes.get(event.id)
-            return like ? { ...event, ...like } : event
-          }),
-        )
-      })
-      // Likes are a nice-to-have; a stale count must never break the events list.
-      .catch(() => {})
-
-    return () => {
-      active = false
-    }
-  }, [])
 
   return (
     <div>
@@ -267,7 +253,7 @@ export default function EventsTimeline({ initialEvents }: EventsTimelineProps) {
           <p className="text-sm text-isr-dark-red">{error}</p>
           <button
             type="button"
-            onClick={() => void loadEvents(filter)}
+            onClick={() => void loadEvents(filter, { showSkeleton: true })}
             className="mt-4 min-h-11 text-sm font-semibold text-isr-dark-red underline-offset-2 hover:underline"
           >
             Try again
