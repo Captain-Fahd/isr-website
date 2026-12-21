@@ -3,6 +3,7 @@ import {
   parseEventIdFromLocation,
   describeSchedule,
   displayOccurrence,
+  filterEvents,
   formatEventDate,
   formatEventSchedule,
   formatRecurrence,
@@ -453,5 +454,37 @@ describe('parseEventIdFromLocation', () => {
     expect(parseEventIdFromLocation('/events/12/extra/')).toBeNull()
     expect(parseEventIdFromLocation('/events/live/', '?id=1e3')).toBeNull()
     expect(parseEventIdFromLocation('/sacred-union/')).toBeNull()
+  })
+})
+
+describe('filterEvents', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-13T00:00:00.000Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const upcoming = event({ id: 1, date: '2026-09-01T08:00:00.000Z' })
+  const finished = event({ id: 2, date: '2026-07-01T08:00:00.000Z' })
+  const recurringStillOn = event({
+    id: 3,
+    date: '2026-06-01T08:00:00.000Z',
+    nextOccurrence: { start: '2026-08-17T07:00:00.000Z', end: '2026-08-17T09:00:00.000Z' },
+  })
+  const all = [upcoming, finished, recurringStillOn]
+
+  test('returns every event for the all filter', () => {
+    expect(filterEvents(all, 'all')).toEqual(all)
+  })
+
+  test('keeps events with an occurrence still to come for upcoming', () => {
+    expect(filterEvents(all, 'upcoming').map((e) => e.id)).toEqual([1, 3])
+  })
+
+  test('keeps only finished events for past', () => {
+    expect(filterEvents(all, 'past').map((e) => e.id)).toEqual([2])
   })
 })

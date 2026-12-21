@@ -159,6 +159,17 @@ export function isEventOver(event: Event): boolean {
 }
 
 /**
+ * Applies an events filter locally, matching the API's `?filter=` split: an event is
+ * upcoming while it has an occurrence still to come and past once every one is over.
+ * Used to filter a list already on screen when the API can't be reached.
+ */
+export function filterEvents(events: Event[], filter: EventsFilter): Event[] {
+  if (filter === 'all') return events
+  const wantPast = filter === 'past'
+  return events.filter((event) => isEventOver(event) === wantPast)
+}
+
+/**
  * Orders events for display: upcoming first (furthest in the future at the top),
  * then past events from most recent down to the oldest. Multi-day and recurring
  * events sort on the occurrence being shown, not on their original start date.
